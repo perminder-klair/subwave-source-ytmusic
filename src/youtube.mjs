@@ -63,9 +63,12 @@ export async function chunkedBody(fetchFn, { url, readyAt }, start, end) {
   const get = async (from) => {
     const to = Math.min(from + CHUNK_BYTES - 1, end);
     const res = await fetchFn(url, { headers: { Range: `bytes=${from}-${to}` }, signal: controller.signal });
-    if (res.status !== 206 && res.status !== 200) {
+    // Only a 206 for the span asked is safe to pass on: a 200 (the whole
+    // file) or a different span would break the content-length already sent.
+    const served = /^bytes (\d+)-/.exec(res.headers.get('content-range') ?? '');
+    if (res.status !== 206 || (served && Number(served[1]) !== from)) {
       await res.body?.cancel();
-      throw new Error(`googlevideo answered HTTP ${res.status}`);
+      throw new Error(`googlevideo answered HTTP ${res.status}${served ? ` from byte ${served[1]}, not ${from}` : ''}`);
     }
     return { reader: res.body.getReader(), to };
   };
@@ -217,6 +220,42 @@ export function youtube({ cacheDir, fetch: fetchFn = fetch }) {
         },
         thumb: bestThumb(b.thumbnail),
       };
+    },
+
+    /**
+     * A catalogue album by its MPRE… browse id, or undefined when YouTube
+     * has no such album. Album rows carry no artist or art of their own, so
+     * both come from the album's header.
+     */
+    async album(browseId) {
+      const api = await yt();
+      let page;
+      try {
+        page = await api.music.getAlbum(browseId);
+      } catch (err) {
+        // An unknown id gets an empty page: youtubei.js says "No contents found".
+        if (/no contents found|not found|invalid|status code 40[04]/i.test(err?.message ?? '')) return undefined;
+        throw err;
+      }
+      const h = page.header;
+      const name = text(h?.title?.toString());
+      if (!name) return undefined;
+      const people = (h.strapline_text_one?.runs ?? h.author?.runs ?? [])
+        .filter((r) => r.endpoint?.payload?.browseId?.startsWith('UC'))
+        .map((r) => ({ id: r.endpoint.payload.browseId, name: String(r.text) }));
+      const thumb = bestThumb(h.thumbnail);
+      const tracks = (page.contents ?? [])
+        .map((row) => mapTrack(row, { id: browseId, name }))
+        .filter(Boolean)
+        .map((t) => {
+          if (!t.song.artist && people.length) {
+            t.song.artist = people.map((p) => p.name).join(', ');
+            t.song.artistId = people[0].id;
+            t.song.artists = people;
+          }
+          return { song: t.song, thumb: t.thumb ?? thumb };
+        });
+      return { id: browseId, name, artist: people.map((p) => p.name).join(', ') || undefined, artistId: people[0]?.id, thumb, tracks };
     },
 
     /** YouTube Music's own radio for a track, minus the track itself. */

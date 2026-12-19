@@ -8,7 +8,7 @@ A [SUB/WAVE](https://github.com/perminder-klair/subwave) music-source plugin tha
 
 - **Your playlists are the library.** Every track in the playlists you list, refreshed every 12 hours by default. Each playlist must be **public or unlisted**; the plugin doesn't sign in, so it can't read private playlists or Liked Music.
 - **Albums are YouTube Music's own.** A track on an album is filed under that album. An uploaded video, which has no album, is filed under its playlist.
-- **Requests and similar songs reach the whole catalogue.** When a listener asks for something that isn't in your playlists, search fills the gap from all of YouTube Music. "More like this" uses YouTube Music's own radio. Both can be turned down: see *Search the whole catalogue*.
+- **Requests and similar songs reach the whole catalogue.** When a listener asks for something that isn't in your playlists, search fills the gap from all of YouTube Music. A track found that way keeps its YouTube Music album and cover art. "More like this" uses YouTube Music's own radio. Both can be turned down: see *Search the whole catalogue*.
 - **Lyrics, cover art, artists and top songs** come from YouTube Music too. There are no genres or years, because YouTube Music doesn't tag them, so genre-locked shows fall back to random picks.
 - Audio is AAC (`.m4a`, about 128 kbps), the same stream YouTube Music's own apps play.
 
@@ -38,6 +38,7 @@ Then pick the **YouTube Music** card, paste your playlist links and press **Swit
 
 - **The library** is read with [youtubei.js](https://github.com/LuanRT/YouTube.js) and saved to `state/router/data/ytmusic/library.json`. A restart answers from that copy at once, and a failed refresh keeps the last good one.
 - **Audio** is fetched fresh on every play, the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does it today: the plugin asks YouTube for the track as a TV client would, deciphers the URL with YouTube's player script, waits the 5 seconds YouTube now requires before a new URL will serve, then reads the file in ranges. No account and no PO token are involved. Each play starts about 5 seconds late; the station downloads tracks ahead of time, so listeners don't hear the wait.
+- **Deciphering runs YouTube's own code.** The stream URLs are signed by functions in YouTube's player script, so the plugin evaluates that script inside the router, as youtubei.js requires. The router runs plugins unprivileged, but it also holds every music source's settings, so install this plugin only on a station where you accept that.
 
 ## When it breaks
 

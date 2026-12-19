@@ -85,4 +85,13 @@ test('chunkedBody reads a span in ranges and throws on a refused URL', async () 
     chunkedBody(async () => new Response('no', { status: 403 }), { url: 'u', readyAt: 0 }, 0, 9),
     /HTTP 403/,
   );
+  // A whole-file 200, or a different span, would overrun the content-length already sent.
+  await assert.rejects(
+    chunkedBody(async () => new Response(new Uint8Array(100), { status: 200 }), { url: 'u', readyAt: 0 }, 10, 19),
+    /HTTP 200/,
+  );
+  await assert.rejects(
+    chunkedBody(async () => new Response(new Uint8Array(10), { status: 206, headers: { 'content-range': 'bytes 0-9/100' } }), { url: 'u', readyAt: 0 }, 10, 19),
+    /from byte 0, not 10/,
+  );
 });

@@ -22,6 +22,22 @@ import { chunkedBody, isVideoId, parsePlaylistList, parseRange, sizedThumb, yout
 
 const LIBRARY_FILE = 'library.json';
 const EXTRA_LIMIT = 2000;
+const ALBUM_LIMIT = 200;
+const MPRE_RE = /^MPRE[A-Za-z0-9_-]+$/;
+
+/** A Map that drops its oldest entry past `limit`. */
+const bounded = (limit) => {
+  const m = new Map();
+  return {
+    get: (k) => m.get(k),
+    has: (k) => m.has(k),
+    set(k, v) {
+      m.delete(k);
+      if (m.size >= limit) m.delete(m.keys().next().value);
+      m.set(k, v);
+    },
+  };
+};
 
 /** @param {Array<{ id: string, name: string, tracks: Array<{ song: any, thumb?: string }> }>} playlists */
 export function buildIndex(playlists, firstSeen = {}) {
@@ -89,13 +105,34 @@ export default (ctx) => {
   const yt = youtube({ cacheDir: join(ctx.dataDir, 'cache'), fetch: ctx.fetch });
 
   /** Tracks met outside the playlists (search, similar songs), so song(id) can answer for them. */
-  const extra = new Map();
+  const extra = bounded(EXTRA_LIMIT);
+  /** Art for the albums of those tracks: their coverArt is the album id. */
+  const albumThumbs = bounded(EXTRA_LIMIT);
   const remember = (t) => {
     if (!t) return t;
-    if (extra.size >= EXTRA_LIMIT) extra.delete(extra.keys().next().value);
     extra.set(t.song.id, t);
+    if (t.thumb && t.song.albumId && !albumThumbs.has(t.song.albumId)) albumThumbs.set(t.song.albumId, t.thumb);
     return t;
   };
+
+  /** Catalogue albums, fetched when asked for by id; concurrent asks share one fetch. */
+  const catalogueAlbums = bounded(ALBUM_LIMIT);
+  function catalogueAlbum(id) {
+    if (!MPRE_RE.test(id)) return Promise.resolve(undefined);
+    let hit = catalogueAlbums.get(id);
+    if (!hit) {
+      hit = yt.album(id).then((a) => {
+        if (!a) return undefined;
+        const songs = a.tracks.map((t) => remember(t).song);
+        if (a.thumb) albumThumbs.set(id, a.thumb);
+        return { album: { id, name: a.name, artist: a.artist, artistId: a.artistId, coverArt: id }, songs };
+      });
+      // A failure is not cached, so the next ask tries again.
+      hit.catch(() => catalogueAlbums.get(id) === hit && catalogueAlbums.set(id, undefined));
+      catalogueAlbums.set(id, hit);
+    }
+    return hit;
+  }
 
   let index = null;
   let builtAt = 0;
@@ -168,8 +205,9 @@ export default (ctx) => {
       return (await lookup(id))?.song;
     },
 
+    // A playlist album, or a catalogue album a search or similar-songs track belongs to.
     async album(id) {
-      const hit = (await library()).albums.get(id);
+      const hit = (await library()).albums.get(id) ?? (await catalogueAlbum(id));
       return hit && { album: albumOut(hit), songs: hit.songs };
     },
 
@@ -287,8 +325,12 @@ export default (ctx) => {
     // Asked with a song, album or playlist-album id.
     async coverArt(id, size) {
       const lib = await library();
-      let thumb = lib.thumbs.get(id) ?? extra.get(id)?.thumb;
+      let thumb = lib.thumbs.get(id) ?? extra.get(id)?.thumb ?? albumThumbs.get(id);
       if (!thumb && isVideoId(id)) thumb = (await lookup(id))?.thumb ?? `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+      if (!thumb && MPRE_RE.test(id)) {
+        await catalogueAlbum(id);
+        thumb = albumThumbs.get(id);
+      }
       const url = sizedThumb(thumb, size);
       return url ? { url } : undefined;
     },
