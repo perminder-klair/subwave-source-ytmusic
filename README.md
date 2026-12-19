@@ -44,6 +44,7 @@ Then pick the **YouTube Music** card, paste your playlist links and press **Swit
 
 YouTube changes its streaming rules often. The symptom is a source that lists your library but fails to play, and HTTP 403s from googlevideo in the router log.
 
+0. If the router log says `not playable: LOGIN_REQUIRED (Sign in to confirm you're not a bot)`, YouTube has flagged the plugin's session, not broken streaming. The plugin starts a fresh session by itself and logs it; if YouTube still refuses, it stops asking for a while (30 seconds, doubling to 10 minutes) rather than asking on every failed play. A refusal that lasts is YouTube limiting your address: fewer plays per hour is the cure, and combining this source with another library spreads them.
 1. Check whether yt-dlp still downloads on the same machine (`yt-dlp -f 140 <link>`). If it doesn't, YouTube changed something and yt-dlp will catch up first.
 2. If it does, compare the `TV` client block in `src/youtube.mjs` with `tv_samsung` in yt-dlp's [`_base.py`](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_base.py), and update youtubei.js.
 3. Rebuild (`npm run build`) and run the conformance kit (below).

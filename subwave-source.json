@@ -2,7 +2,7 @@
   "name": "ytmusic",
   "label": "YouTube Music",
   "description": "Plays the tracks in your YouTube Music playlists. Listener requests and similar songs can reach the whole YouTube Music catalogue. Unofficial; for a personal station.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "apiVersion": 1,
   "idPrefix": "ytm",
   "entry": "index.mjs",

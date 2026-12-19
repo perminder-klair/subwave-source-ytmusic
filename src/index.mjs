@@ -109,7 +109,7 @@ export default (ctx) => {
   const searchCatalogue = ctx.config.searchCatalogue !== false;
   const libraryPath = join(ctx.dataDir, LIBRARY_FILE);
 
-  const yt = youtube({ cacheDir: join(ctx.dataDir, 'cache'), fetch: ctx.fetch });
+  const yt = youtube({ cacheDir: join(ctx.dataDir, 'cache'), fetch: ctx.fetch, log: ctx.log });
 
   /** Tracks met outside the playlists (search, similar songs), so song(id) can answer for them. */
   const extra = bounded(EXTRA_LIMIT);

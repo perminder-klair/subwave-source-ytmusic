@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildIndex } from '../src/index.mjs';
-import { CHUNK_BYTES, chunkedBody, mapTrack, parsePlaylistId, parsePlaylistList, parseRange, sizedThumb } from '../src/youtube.mjs';
+import { CHUNK_BYTES, chunkedBody, isSessionRefusal, mapTrack, parsePlaylistId, parsePlaylistList, parseRange, refusalGate, sizedThumb } from '../src/youtube.mjs';
 
 test('playlist links and ids', () => {
   assert.equal(parsePlaylistId('https://music.youtube.com/playlist?list=PLSdoVPM5WnneERBKycA1lhN_vPM6IGiAg'), 'PLSdoVPM5WnneERBKycA1lhN_vPM6IGiAg');
@@ -94,4 +94,28 @@ test('chunkedBody reads a span in ranges and throws on a refused URL', async () 
     chunkedBody(async () => new Response(new Uint8Array(10), { status: 206, headers: { 'content-range': 'bytes 0-9/100' } }), { url: 'u', readyAt: 0 }, 10, 19),
     /from byte 0, not 10/,
   );
+});
+
+test('a bot check is the session being refused; an age gate is not', () => {
+  assert.equal(isSessionRefusal({ status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you\u2019re not a bot' }), true);
+  assert.equal(isSessionRefusal({ status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm your age' }), false);
+  assert.equal(isSessionRefusal({ status: 'OK' }), false);
+  assert.equal(isSessionRefusal(undefined), false);
+});
+
+test('a refused session: one fresh session per window, then a hold that doubles to its cap', () => {
+  const gate = refusalGate({ resetEveryMs: 300, firstHoldMs: 30, maxHoldMs: 100 });
+  assert.equal(gate.held(0), 0);
+  assert.equal(gate.takeReset(0), true);
+  assert.equal(gate.takeReset(10), false, 'not a new session on every refused play');
+  assert.equal(gate.refused(10), 30);
+  assert.equal(gate.held(20), 20, 'plays fail without asking YouTube');
+  assert.equal(gate.held(40), 0);
+  assert.equal(gate.refused(40), 60);
+  assert.equal(gate.refused(100), 100);
+  assert.equal(gate.refused(200), 100, 'capped');
+  assert.equal(gate.takeReset(300), true, 'a fresh session may be tried again after the window');
+  gate.played();
+  assert.equal(gate.held(201), 0, 'a play that works ends the hold');
+  assert.equal(gate.refused(400), 30, 'and the next refusal starts from the first hold');
 });

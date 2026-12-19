@@ -2,6 +2,8 @@
 // lyrics and search, mapped to the plugin's loose objects. Audio comes from
 // YouTube's TV client, the way yt-dlp gets it (see streamUrl).
 
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Innertube, Log, Platform, UniversalCache } from 'youtubei.js';
 
 Log.setLevel(Log.Level.NONE);
@@ -164,8 +166,65 @@ export function mapTrack(row, fallbackAlbum) {
   };
 }
 
-export function youtube({ cacheDir, fetch: fetchFn = fetch }) {
+// YouTube flags a session (its visitor id) after enough audio requests and
+// answers every play with LOGIN_REQUIRED, "Sign in to confirm you're not a
+// bot". The session is saved in the cache folder, so a restart alone keeps the
+// flagged one. A new session plays again, so the first such refusal drops the
+// saved session and asks once more with a fresh one.
+//
+// What a fresh session cannot cure must not be hammered: the mixer asks for
+// the next track about once a second while plays fail, and each ask used to go
+// to YouTube. A refusal that survives the fresh session starts a hold (30 s,
+// doubling to 10 min) during which plays fail at once without asking, and a
+// fresh session is tried at most once every five minutes.
+
+/** Is this player answer YouTube refusing the session, not the video? (An age gate is LOGIN_REQUIRED too.) */
+export function isSessionRefusal(playability) {
+  return playability?.status === 'LOGIN_REQUIRED' && /\bbot\b/i.test(playability.reason ?? '');
+}
+
+export function refusalGate({ resetEveryMs = 5 * 60_000, firstHoldMs = 30_000, maxHoldMs = 10 * 60_000 } = {}) {
+  let holdMs = 0;
+  let heldUntil = 0;
+  let lastReset = -Infinity;
+  return {
+    /** Milliseconds left of a hold, or 0 when YouTube may be asked. */
+    held: (now) => Math.max(0, heldUntil - now),
+    /** May a fresh session be tried now? Marks it tried. */
+    takeReset(now) {
+      if (now - lastReset < resetEveryMs) return false;
+      lastReset = now;
+      return true;
+    },
+    /** A refusal the fresh session did not cure: start or lengthen the hold. Returns its length. */
+    refused(now) {
+      holdMs = holdMs ? Math.min(holdMs * 2, maxHoldMs) : firstHoldMs;
+      heldUntil = now + holdMs;
+      return holdMs;
+    },
+    played() {
+      holdMs = 0;
+      heldUntil = 0;
+    },
+  };
+}
+
+const SESSION_FILE = 'innertube_session_data';
+
+export function youtube({ cacheDir, fetch: fetchFn = fetch, log }) {
   let client = null;
+  let renewing = null;
+  const gate = refusalGate();
+
+  /** Drop the saved session and start a new one; concurrent plays share one renewal. */
+  function freshSession() {
+    renewing ??= (async () => {
+      client = null;
+      await rm(join(cacheDir, SESSION_FILE), { force: true }).catch(() => {});
+      await yt();
+    })().finally(() => (renewing = null));
+    return renewing;
+  }
 
   async function yt() {
     client ??= Innertube.create({ cache: new UniversalCache(true, cacheDir) }).catch((err) => {
@@ -292,6 +351,35 @@ export function youtube({ cacheDir, fetch: fetchFn = fetch }) {
      * start serving it. undefined when YouTube has no such video.
      */
     async streamUrl(videoId) {
+      const left = gate.held(Date.now());
+      if (left) throw new Error(`YouTube is refusing this station's session; not asking again for ${Math.ceil(left / 1000)}s`);
+      let { api, player } = await this.player(videoId);
+      if (isSessionRefusal(player.playabilityStatus)) {
+        if (gate.takeReset(Date.now())) {
+          log?.warn('YouTube refused the session (bot check): starting a fresh one');
+          await freshSession();
+          ({ api, player } = await this.player(videoId));
+        }
+        if (isSessionRefusal(player.playabilityStatus)) {
+          const hold = gate.refused(Date.now());
+          log?.warn(`YouTube still refuses the session: holding plays for ${hold / 1000}s`);
+          throw new Error(`not playable: LOGIN_REQUIRED (${player.playabilityStatus.reason}); holding plays for ${hold / 1000}s`);
+        }
+      }
+      const { status, reason } = player.playabilityStatus ?? {};
+      if (status === 'ERROR') return undefined; // no such video
+      if (status !== 'OK') throw new Error(`not playable: ${status}${reason ? ` (${reason})` : ''}`);
+      gate.played();
+      const audio = (player.streamingData?.adaptiveFormats ?? []).filter((f) => f.mimeType?.startsWith('audio/mp4'));
+      const format = audio.find((f) => f.itag === AAC_ITAG) ?? audio[0];
+      const size = Number(format?.contentLength);
+      if (!format || !size) throw new Error('no AAC audio for this track');
+      const url = await api.session.player.decipher(format.url, format.signatureCipher, format.cipher);
+      return { url, size, readyAt: Date.now() + URL_READY_MS };
+    },
+
+    /** YouTube's player answer for a video, asked as the TV client, with the session it was asked on. */
+    async player(videoId) {
       const api = await yt();
       const visitorData = api.session.context.client.visitorData;
       const res = await fetchFn('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
@@ -313,16 +401,7 @@ export function youtube({ cacheDir, fetch: fetchFn = fetch }) {
         }),
       });
       if (!res.ok) throw new Error(`YouTube player request answered HTTP ${res.status}`);
-      const player = await res.json();
-      const { status, reason } = player.playabilityStatus ?? {};
-      if (status === 'ERROR') return undefined; // no such video
-      if (status !== 'OK') throw new Error(`not playable: ${status}${reason ? ` (${reason})` : ''}`);
-      const audio = (player.streamingData?.adaptiveFormats ?? []).filter((f) => f.mimeType?.startsWith('audio/mp4'));
-      const format = audio.find((f) => f.itag === AAC_ITAG) ?? audio[0];
-      const size = Number(format?.contentLength);
-      if (!format || !size) throw new Error('no AAC audio for this track');
-      const url = await api.session.player.decipher(format.url, format.signatureCipher, format.cipher);
-      return { url, size, readyAt: Date.now() + URL_READY_MS };
+      return { api, player: await res.json() };
     },
   };
 }
