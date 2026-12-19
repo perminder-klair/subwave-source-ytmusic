@@ -1,0 +1,22 @@
+{
+  "name": "subwave-source-ytmusic",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SUB/WAVE music-source plugin: play your YouTube Music playlists.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "conformance": "subwave-source-sdk conformance .",
+    "check": "node build.mjs && git diff --exit-code index.mjs index.mjs.LEGAL.txt"
+  },
+  "devDependencies": {
+    "@subwave/source-sdk": "^1.0.1",
+    "esbuild": "^0.28.2",
+    "youtubei.js": "^18.3.0"
+  }
+}
