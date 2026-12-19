@@ -30,13 +30,13 @@ Then pick the **YouTube Music** card, paste your playlist links and press **Swit
 
 | Setting | Default | |
 | --- | --- | --- |
-| Playlists | | Required. Playlist links (`https://music.youtube.com/playlist?list=…`) or ids, separated by commas or spaces. `YTMUSIC_PLAYLISTS` in the router's environment overrides it. |
+| Playlists | | Required. YouTube Music or YouTube playlist links (`https://music.youtube.com/playlist?list=…`) or ids, separated by commas or spaces. `YTMUSIC_PLAYLISTS` in the router's environment overrides it. |
 | Refresh every (hours) | 12 | Minimum 1. |
 | Search the whole catalogue | On | When a search finds too few matches in your playlists, fill the rest from all of YouTube Music. Turn it off to keep requests inside your playlists. |
 
 ## How it works
 
-- **The library** is read with [youtubei.js](https://github.com/LuanRT/YouTube.js) and saved to `state/router/data/ytmusic/library.json`. A restart answers from that copy at once, and a failed refresh keeps the last good one.
+- **The library** is read with [youtubei.js](https://github.com/LuanRT/YouTube.js) and saved to `state/router/data/ytmusic/library.json`. A restart answers from that copy at once, and a failed refresh keeps the last good one. The first read of a long playlist takes a minute (YouTube hands over about 100 tracks at a time); the station's connection test waits for it and shows how many tracks have been read.
 - **Audio** is fetched fresh on every play, the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does it today: the plugin asks YouTube for the track as a TV client would, deciphers the URL with YouTube's player script, waits the 5 seconds YouTube now requires before a new URL will serve, then reads the file in ranges. No account and no PO token are involved. Each play starts about 5 seconds late; the station downloads tracks ahead of time, so listeners don't hear the wait.
 - **Deciphering runs YouTube's own code.** The stream URLs are signed by functions in YouTube's player script, so the plugin evaluates that script inside the router, as youtubei.js requires. The router runs plugins unprivileged, but it also holds every music source's settings, so install this plugin only on a station where you accept that.
 

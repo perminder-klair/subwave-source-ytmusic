@@ -176,8 +176,8 @@ export function youtube({ cacheDir, fetch: fetchFn = fetch }) {
   }
 
   return {
-    /** Every track in a playlist, following continuations. */
-    async playlist(id, maxTracks = 5000) {
+    /** Every track in a playlist, following continuations. `onProgress` gets the tracks read so far. */
+    async playlist(id, maxTracks = 5000, onProgress) {
       const api = await yt();
       let page = await api.music.getPlaylist(id);
       const name = text(page.header?.title?.toString()) ?? id;
@@ -188,6 +188,7 @@ export function youtube({ cacheDir, fetch: fetchFn = fetch }) {
           const t = mapTrack(row, fallback);
           if (t) tracks.push(t);
         }
+        onProgress?.(tracks.length);
         if (!page.has_continuation || tracks.length >= maxTracks) break;
         page = await page.getContinuation();
       }

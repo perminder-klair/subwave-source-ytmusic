@@ -2,7 +2,7 @@
   "name": "ytmusic",
   "label": "YouTube Music",
   "description": "Plays the tracks in your YouTube Music playlists. Listener requests and similar songs can reach the whole YouTube Music catalogue. Unofficial; for a personal station.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "idPrefix": "ytm",
   "entry": "index.mjs",
@@ -15,7 +15,7 @@
       "required": true,
       "env": "YTMUSIC_PLAYLISTS",
       "placeholder": "https://music.youtube.com/playlist?list=PL…",
-      "help": "YouTube Music playlist links or ids, separated by commas or spaces. Each must be public or unlisted.",
+      "help": "YouTube or YouTube Music playlist links or ids, separated by commas or spaces. Each must be public or unlisted. The first read of a long playlist takes a minute.",
       "affectsIds": false
     },
     {

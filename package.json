@@ -1,6 +1,6 @@
 {
   "name": "subwave-source-ytmusic",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "SUB/WAVE music-source plugin: play your YouTube Music playlists.",
   "license": "MIT",

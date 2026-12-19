@@ -21,6 +21,13 @@ import { join } from 'node:path';
 import { chunkedBody, isVideoId, parsePlaylistList, parseRange, sizedThumb, youtube } from './youtube.mjs';
 
 const LIBRARY_FILE = 'library.json';
+
+// First reads in flight, by library file and playlists. The station's
+// connection test builds a throwaway instance each time it is pressed, and a
+// long playlist takes longer to read than the test waits; without this every
+// press started the read again. One read serves them all, and scanStatus()
+// reports how far it has got.
+const firstReads = new Map();
 const EXTRA_LIMIT = 2000;
 const ALBUM_LIMIT = 200;
 const MPRE_RE = /^MPRE[A-Za-z0-9_-]+$/;
@@ -148,25 +155,41 @@ export default (ctx) => {
     }
   }
 
-  async function refresh(firstSeen) {
-    if (!playlistIds.length) throw new Error('no playlists set: add YouTube Music playlist links in the settings');
+  const readKey = `${libraryPath}\n${playlistIds.join(',')}`;
+
+  async function refresh(firstSeen, onProgress) {
+    if (!playlistIds.length) throw new Error('no playlists set: add YouTube or YouTube Music playlist links in the settings');
     const playlists = [];
+    let read = 0;
     for (const id of playlistIds) {
       try {
-        playlists.push(await yt.playlist(id));
+        const pl = await yt.playlist(id, undefined, (n) => onProgress?.(read + n));
+        read += pl.tracks.length;
+        playlists.push(pl);
       } catch (err) {
         throw new Error(`playlist ${id}: ${err?.message ?? err} (private playlists can't be read; make it public or unlisted)`);
       }
     }
     const next = buildIndex(playlists, firstSeen);
     if (!next.songs.size) throw new Error('the playlists have no playable tracks');
-    builtAt = Date.now();
+    const at = Date.now();
     await mkdir(ctx.dataDir, { recursive: true });
     const tmp = `${libraryPath}.tmp`;
-    await writeFile(tmp, JSON.stringify({ playlistIds, builtAt, playlists, firstSeen: next.firstSeen }));
+    await writeFile(tmp, JSON.stringify({ playlistIds, builtAt: at, playlists, firstSeen: next.firstSeen }));
     await rename(tmp, libraryPath);
     ctx.log.info(`indexed ${next.songs.size} tracks in ${next.albums.size} albums from ${playlists.length} playlist(s)`);
-    return next;
+    return { index: next, builtAt: at };
+  }
+
+  /** The first read of these playlists, shared with any other instance already making it. */
+  function firstRead(firstSeen) {
+    let read = firstReads.get(readKey);
+    if (!read) {
+      read = { count: 0 };
+      read.promise = refresh(firstSeen, (n) => (read.count = n)).finally(() => firstReads.delete(readKey));
+      firstReads.set(readKey, read);
+    }
+    return read.promise;
   }
 
   async function library() {
@@ -176,15 +199,19 @@ export default (ctx) => {
         index = buildIndex(saved.playlists, saved.firstSeen);
         builtAt = saved.builtAt ?? 0;
       } else {
-        refreshing ??= refresh(saved?.firstSeen).finally(() => (refreshing = null));
-        index = await refreshing;
+        const first = await firstRead(saved?.firstSeen);
+        index ??= first.index;
+        builtAt ||= first.builtAt;
         return index;
       }
     }
     if (Date.now() - builtAt > refreshMs && !refreshing) {
       // Serve the saved copy and refresh behind it; a failed refresh keeps it.
       refreshing = refresh(index.firstSeen)
-        .then((next) => (index = next))
+        .then((next) => {
+          index = next.index;
+          builtAt = next.builtAt;
+        })
         .catch((err) => ctx.log.warn(`refresh failed, keeping the saved library: ${err?.message ?? err}`))
         .finally(() => (refreshing = null));
     }
@@ -336,7 +363,9 @@ export default (ctx) => {
     },
 
     async scanStatus() {
-      return { scanning: Boolean(refreshing) && !index, count: index?.songs.size };
+      // Scanning only during the first read, when there is no library to serve yet.
+      const reading = index ? undefined : firstReads.get(readKey);
+      return { scanning: Boolean(reading), count: index?.songs.size ?? reading?.count };
     },
 
     async stats() {
